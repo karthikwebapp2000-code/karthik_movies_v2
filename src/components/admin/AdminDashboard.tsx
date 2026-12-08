@@ -5,6 +5,7 @@ import { adminApi, type AdminOverview, type StagedTheatreRow } from "../../lib/a
 import { SeatLayoutEditor } from "./SeatLayoutEditor";
 
 type AdminTab = "overview" | "staging" | "seating" | "audit";
+type AdminVerification = { uid: string; isAdminVerified: boolean };
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -13,8 +14,8 @@ function errorMessage(error: unknown, fallback: string): string {
 export function AdminDashboard() {
   const { user, authReady } = useAuth();
   const [tab, setTab] = useState<AdminTab>("overview");
-  // This state is set exclusively by GET /api/v1/admin/status.
-  const [isAdminVerified, setIsAdminVerified] = useState<boolean | null>(null);
+  // Verification is tied to the UID and is only decided by GET /admin/status.
+  const [adminVerification, setAdminVerification] = useState<AdminVerification | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [staging, setStaging] = useState<StagedTheatreRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
@@ -23,29 +24,24 @@ export function AdminDashboard() {
   const [dashboardError, setDashboardError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      setIsAdminVerified(false);
-      return;
-    }
+    if (!authReady || !user) return;
 
     let cancelled = false;
-    setIsAdminVerified(null);
     setDashboardError(null);
 
     void (async () => {
       try {
-        // Do not call any admin endpoint until Firebase has resolved its initial auth state.
+        // Wait for Firebase's initial onAuthStateChanged result before any admin call.
         await adminApi.getStatus(user);
       } catch {
-        if (!cancelled) setIsAdminVerified(false);
+        if (!cancelled) setAdminVerification({ uid: user.uid, isAdminVerified: false });
         return;
       }
 
       if (cancelled) return;
-      setIsAdminVerified(true);
+      setAdminVerification({ uid: user.uid, isAdminVerified: true });
 
-      // Secondary dashboard data failures must never revoke status verification.
+      // Failures here affect dashboard data only, never status verification.
       const [overviewResult, stagingResult] = await Promise.allSettled([
         adminApi.getOverview(user),
         adminApi.getStaging(user, "PENDING"),
@@ -71,7 +67,12 @@ export function AdminDashboard() {
     };
   }, [authReady, user]);
 
-  if (!authReady || isAdminVerified === null) {
+  // Do not render a previous user's verified dashboard while the new user's status is checked.
+  const isAdminVerified = user && adminVerification?.uid === user.uid
+    ? adminVerification.isAdminVerified
+    : null;
+
+  if (!authReady || (user && isAdminVerified === null)) {
     return <p className="p-6 text-center text-sm text-zinc-400">Verifying admin privileges...</p>;
   }
 
@@ -90,19 +91,23 @@ export function AdminDashboard() {
   async function handleTriggerImport() {
     if (!user) return;
     setStatusMsg("Running OpenStreetMap city import...");
+    setDashboardError(null);
     try {
       const res = await adminApi.triggerOsmImport(user, importCityId);
       const st = await adminApi.getStaging(user, "PENDING");
       setStaging(st.staging);
       setStatusMsg(`Fetched ${res.summary.recordsFetched}, staged ${res.summary.recordsStaged}.`);
     } catch (err) {
-      setStatusMsg(errorMessage(err, "Import failed."));
+      const message = errorMessage(err, "Import failed.");
+      setStatusMsg(message);
+      setDashboardError(`Import: ${message}`);
     }
   }
 
   async function handleTamilNaduImport() {
     if (!user) return;
     setStatusMsg("Fetching all mapped Tamil Nadu cinemas from OpenStreetMap (ODbL)...");
+    setDashboardError(null);
     try {
       const res = await adminApi.triggerOsmStateImport(user, "TN");
       const st = await adminApi.getStaging(user, "PENDING");
@@ -111,7 +116,9 @@ export function AdminDashboard() {
         `Tamil Nadu import done: ${res.summary.recordsFetched} fetched, ${res.summary.recordsStaged} staged (${res.summary.duplicatesFlagged} duplicates flagged).`
       );
     } catch (err) {
-      setStatusMsg(errorMessage(err, "Tamil Nadu import failed."));
+      const message = errorMessage(err, "Tamil Nadu import failed.");
+      setStatusMsg(message);
+      setDashboardError(`Import: ${message}`);
     }
   }
 

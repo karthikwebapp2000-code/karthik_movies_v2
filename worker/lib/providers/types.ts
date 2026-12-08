@@ -52,8 +52,7 @@ export class UnconfiguredPaymentProvider implements PaymentProviderAdapter {
     return "UNCONFIGURED";
   }
 
-  async verifyPayment(): Promise<{ verified: boolean; reason?: string }> {
-    return {
+  async confirmSeats(_req: ProviderReservationRequest): Promise<ProviderReservationResult> {
       verified: false,
       reason: "Payment gateway is not configured.",
     };

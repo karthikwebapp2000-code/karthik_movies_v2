@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../auth/AuthProvider";
 import { adminApi, type AdminOverview, type StagedTheatreRow } from "../../lib/adminApi";
@@ -13,10 +13,8 @@ function errorMessage(error: unknown, fallback: string): string {
 
 export function AdminDashboard() {
   const { user, authReady } = useAuth();
-  const userRef = useRef(user);
-  userRef.current = user;
-
   const [tab, setTab] = useState<AdminTab>("overview");
+  // Verification is tied to the UID and is only decided by GET /admin/status.
   const [adminVerification, setAdminVerification] = useState<AdminVerification | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [staging, setStaging] = useState<StagedTheatreRow[]>([]);
@@ -25,36 +23,28 @@ export function AdminDashboard() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
 
-  const uid = user?.uid ?? null;
-
   useEffect(() => {
-    if (!authReady) return;
-    if (!uid || !userRef.current) {
-      setAdminVerification(null);
-      return;
-    }
+    if (!authReady || !user) return;
 
-    const activeUser = userRef.current;
     let cancelled = false;
     setDashboardError(null);
 
     void (async () => {
       try {
-        await adminApi.getStatus(activeUser);
-      } catch (err) {
-        if (!cancelled) {
-          setAdminVerification({ uid, isAdminVerified: false });
-          setDashboardError(errorMessage(err, "Admin status check failed."));
-        }
+        // Wait for Firebase's initial onAuthStateChanged result before any admin call.
+        await adminApi.getStatus(user);
+      } catch {
+        if (!cancelled) setAdminVerification({ uid: user.uid, isAdminVerified: false });
         return;
       }
 
       if (cancelled) return;
-      setAdminVerification({ uid, isAdminVerified: true });
+      setAdminVerification({ uid: user.uid, isAdminVerified: true });
 
+      // Failures here affect dashboard data only, never status verification.
       const [overviewResult, stagingResult] = await Promise.allSettled([
-        adminApi.getOverview(activeUser),
-        adminApi.getStaging(activeUser, "PENDING"),
+        adminApi.getOverview(user),
+        adminApi.getStaging(user, "PENDING"),
       ]);
       if (cancelled) return;
 
@@ -75,10 +65,12 @@ export function AdminDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, uid]);
+  }, [authReady, user]);
 
-  const isAdminVerified =
-    user && adminVerification?.uid === user.uid ? adminVerification.isAdminVerified : null;
+  // Do not render a previous user's verified dashboard while the new user's status is checked.
+  const isAdminVerified = user && adminVerification?.uid === user.uid
+    ? adminVerification.isAdminVerified
+    : null;
 
   if (!authReady || (user && isAdminVerified === null)) {
     return <p className="p-6 text-center text-sm text-zinc-400">Verifying admin privileges...</p>;
@@ -90,21 +82,19 @@ export function AdminDashboard() {
         <ShieldAlert className="mx-auto mb-3 text-amber-400" size={32} />
         <h2 className="text-lg font-semibold text-white">Administrator Access Required</h2>
         <p className="mt-1 text-sm text-zinc-400">
-          Sign in with an account holding the server-verified Firebase{" "}
-          <code className="text-amber-300">admin</code> claim.
+          Sign in with an account holding the server-verified Firebase <code className="text-amber-300">admin</code> claim.
         </p>
       </section>
     );
   }
 
   async function handleTriggerImport() {
-    const activeUser = userRef.current;
-    if (!activeUser) return;
+    if (!user) return;
     setStatusMsg("Running OpenStreetMap city import...");
     setDashboardError(null);
     try {
-      const res = await adminApi.triggerOsmImport(activeUser, importCityId);
-      const st = await adminApi.getStaging(activeUser, "PENDING");
+      const res = await adminApi.triggerOsmImport(user, importCityId);
+      const st = await adminApi.getStaging(user, "PENDING");
       setStaging(st.staging);
       setStatusMsg(`Fetched ${res.summary.recordsFetched}, staged ${res.summary.recordsStaged}.`);
     } catch (err) {
@@ -115,13 +105,12 @@ export function AdminDashboard() {
   }
 
   async function handleTamilNaduImport() {
-    const activeUser = userRef.current;
-    if (!activeUser) return;
+    if (!user) return;
     setStatusMsg("Fetching all mapped Tamil Nadu cinemas from OpenStreetMap (ODbL)...");
     setDashboardError(null);
     try {
-      const res = await adminApi.triggerOsmStateImport(activeUser, "TN");
-      const st = await adminApi.getStaging(activeUser, "PENDING");
+      const res = await adminApi.triggerOsmStateImport(user, "TN");
+      const st = await adminApi.getStaging(user, "PENDING");
       setStaging(st.staging);
       setStatusMsg(
         `Tamil Nadu import done: ${res.summary.recordsFetched} fetched, ${res.summary.recordsStaged} staged (${res.summary.duplicatesFlagged} duplicates flagged).`
@@ -134,10 +123,9 @@ export function AdminDashboard() {
   }
 
   async function handleReview(id: string, decision: "APPROVE" | "REJECT") {
-    const activeUser = userRef.current;
-    if (!activeUser) return;
+    if (!user) return;
     try {
-      await adminApi.reviewStaging(activeUser, id, decision);
+      await adminApi.reviewStaging(user, id, decision);
       setStaging((prev) => prev.filter((item) => item.id !== id));
     } catch (err) {
       setDashboardError(errorMessage(err, "Could not update this staged theatre."));
@@ -145,10 +133,9 @@ export function AdminDashboard() {
   }
 
   async function loadAuditLogs() {
-    const activeUser = userRef.current;
-    if (!activeUser) return;
+    if (!user) return;
     try {
-      const res = await adminApi.getAuditLogs(activeUser);
+      const res = await adminApi.getAuditLogs(user);
       setAuditLogs(res.auditLogs);
       setDashboardError(null);
     } catch (err) {
@@ -183,10 +170,7 @@ export function AdminDashboard() {
       </div>
 
       {dashboardError && (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-200"
-        >
+        <div role="alert" className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-200">
           {dashboardError}
         </div>
       )}

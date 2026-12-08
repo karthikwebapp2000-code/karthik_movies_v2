@@ -15,6 +15,7 @@ import { auth, db, isFirebaseConfigured } from "../lib/firebase";
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  authReady: boolean;
   configured: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
@@ -39,14 +40,20 @@ async function saveUserProfile(user: User) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
     if (!auth) {
       setLoading(false);
+      setAuthReady(true);
       return;
     }
     return onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
+      // Firebase has resolved the initial persisted session. Do not make auth-gated
+      // requests wait on the unrelated Firestore profile write below.
+      setAuthReady(true);
+      setLoading(false);
       if (nextUser) {
         try {
           await saveUserProfile(nextUser);
@@ -54,13 +61,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.error("Could not update user profile:", error);
         }
       }
-      setLoading(false);
     });
   }, []);
 
   const value = useMemo<AuthContextValue>(() => ({
     user,
     loading,
+    authReady,
     configured: isFirebaseConfigured,
     signIn: async (email, password) => {
       if (!auth) throw new Error("Firebase is not configured. Add your VITE_FIREBASE values.");
@@ -79,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!auth) return;
       await signOut(auth);
     },
-  }), [user, loading]);
+  }), [user, loading, authReady]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

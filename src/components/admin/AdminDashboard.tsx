@@ -6,36 +6,76 @@ import { SeatLayoutEditor } from "./SeatLayoutEditor";
 
 type AdminTab = "overview" | "staging" | "seating" | "audit";
 
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, authReady } = useAuth();
   const [tab, setTab] = useState<AdminTab>("overview");
-  const [authorized, setAuthorized] = useState<boolean | null>(null);
+  // This state is set exclusively by GET /api/v1/admin/status.
+  const [isAdminVerified, setIsAdminVerified] = useState<boolean | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [staging, setStaging] = useState<StagedTheatreRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
   const [importCityId, setImportCityId] = useState("city-madurai");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!authReady) return;
     if (!user) {
-      setAuthorized(false);
+      setIsAdminVerified(false);
       return;
     }
-    adminApi
-      .getStatus(user)
-      .then(async () => {
-        setAuthorized(true);
-        const [ov, st] = await Promise.all([
-          adminApi.getOverview(user),
-          adminApi.getStaging(user, "PENDING"),
-        ]);
-        setOverview(ov.overview);
-        setStaging(st.staging);
-      })
-      .catch(() => setAuthorized(false));
-  }, [user]);
 
-  if (!user || authorized === false) {
+    let cancelled = false;
+    setIsAdminVerified(null);
+    setDashboardError(null);
+
+    void (async () => {
+      try {
+        // Do not call any admin endpoint until Firebase has resolved its initial auth state.
+        await adminApi.getStatus(user);
+      } catch {
+        if (!cancelled) setIsAdminVerified(false);
+        return;
+      }
+
+      if (cancelled) return;
+      setIsAdminVerified(true);
+
+      // Secondary dashboard data failures must never revoke status verification.
+      const [overviewResult, stagingResult] = await Promise.allSettled([
+        adminApi.getOverview(user),
+        adminApi.getStaging(user, "PENDING"),
+      ]);
+      if (cancelled) return;
+
+      const errors: string[] = [];
+      if (overviewResult.status === "fulfilled") {
+        setOverview(overviewResult.value.overview);
+      } else {
+        errors.push(`Overview: ${errorMessage(overviewResult.reason, "Could not load overview data.")}`);
+      }
+      if (stagingResult.status === "fulfilled") {
+        setStaging(stagingResult.value.staging);
+      } else {
+        errors.push(`Staging: ${errorMessage(stagingResult.reason, "Could not load staging data.")}`);
+      }
+      if (errors.length > 0) setDashboardError(errors.join(" "));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  if (!authReady || isAdminVerified === null) {
+    return <p className="p-6 text-center text-sm text-zinc-400">Verifying admin privileges...</p>;
+  }
+
+  if (!user || isAdminVerified === false) {
     return (
       <section className="mx-auto max-w-3xl rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-center">
         <ShieldAlert className="mx-auto mb-3 text-amber-400" size={32} />
@@ -47,10 +87,6 @@ export function AdminDashboard() {
     );
   }
 
-  if (authorized === null) {
-    return <p className="p-6 text-center text-sm text-zinc-400">Verifying admin privileges...</p>;
-  }
-
   async function handleTriggerImport() {
     if (!user) return;
     setStatusMsg("Running OpenStreetMap city import...");
@@ -60,7 +96,7 @@ export function AdminDashboard() {
       setStaging(st.staging);
       setStatusMsg(`Fetched ${res.summary.recordsFetched}, staged ${res.summary.recordsStaged}.`);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : "Import failed.");
+      setStatusMsg(errorMessage(err, "Import failed."));
     }
   }
 
@@ -75,20 +111,29 @@ export function AdminDashboard() {
         `Tamil Nadu import done: ${res.summary.recordsFetched} fetched, ${res.summary.recordsStaged} staged (${res.summary.duplicatesFlagged} duplicates flagged).`
       );
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : "Tamil Nadu import failed.");
+      setStatusMsg(errorMessage(err, "Tamil Nadu import failed."));
     }
   }
 
   async function handleReview(id: string, decision: "APPROVE" | "REJECT") {
     if (!user) return;
-    await adminApi.reviewStaging(user, id, decision);
-    setStaging((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await adminApi.reviewStaging(user, id, decision);
+      setStaging((prev) => prev.filter((item) => item.id !== id));
+    } catch (err) {
+      setDashboardError(errorMessage(err, "Could not update this staged theatre."));
+    }
   }
 
   async function loadAuditLogs() {
     if (!user) return;
-    const res = await adminApi.getAuditLogs(user);
-    setAuditLogs(res.auditLogs);
+    try {
+      const res = await adminApi.getAuditLogs(user);
+      setAuditLogs(res.auditLogs);
+      setDashboardError(null);
+    } catch (err) {
+      setDashboardError(`Audit logs: ${errorMessage(err, "Could not load audit logs.")}`);
+    }
   }
 
   return (
@@ -116,6 +161,12 @@ export function AdminDashboard() {
           ))}
         </div>
       </div>
+
+      {dashboardError && (
+        <div role="alert" className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-200">
+          {dashboardError}
+        </div>
+      )}
 
       {tab === "overview" && overview && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -185,14 +236,14 @@ export function AdminDashboard() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => handleReview(row.id, "APPROVE")}
+                      onClick={() => void handleReview(row.id, "APPROVE")}
                       className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleReview(row.id, "REJECT")}
+                      onClick={() => void handleReview(row.id, "REJECT")}
                       className="rounded-md bg-rose-700 px-3 py-1 text-xs font-semibold text-white"
                     >
                       Reject

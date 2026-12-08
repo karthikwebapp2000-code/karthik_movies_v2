@@ -12,7 +12,7 @@
   "observability": { "enabled": true },
   "vars": {
     "APP_ENV": "production",
-    "ALLOWED_ORIGINS": "https://karthik-movies-v2.pages.dev,http://localhost:5173",
+    "ALLOWED_ORIGINS": "https://movie.sendhurpandian.in,https://karthik-movies-v2.karthikwebapp2000.workers.dev",
     "FIREBASE_PROJECT_ID": "karthik-movies-v2"
   },
   "durable_objects": {

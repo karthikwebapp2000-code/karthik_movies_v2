@@ -13,7 +13,7 @@
   "vars": {
     "APP_ENV": "production",
     "ALLOWED_ORIGINS": "https://karthik-movies-v2.pages.dev,http://localhost:5173",
-    "FIREBASE_PROJECT_ID": ""
+    "FIREBASE_PROJECT_ID": "karthik-movies-v2"
   },
   "durable_objects": {
     "bindings": [
@@ -26,7 +26,7 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_classes": ["SeatLocker"]
+      "new_sqlite_classes": ["SeatLocker"]
     }
   ]
   // Uncomment after creating D1 database in Cloudflare Dashboard:

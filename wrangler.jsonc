@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "karthik-movies-v2",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "./worker/index.ts",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "observability": { "enabled": true },
+  "vars": {
+    "APP_ENV": "production",
+    "ALLOWED_ORIGINS": "https://karthik-movies-v2.pages.dev,http://localhost:5173",
+    "FIREBASE_PROJECT_ID": ""
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SEAT_LOCKER",
+        "class_name": "SeatLocker"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_classes": ["SeatLocker"]
+    }
+  ]
+  // Uncomment after creating D1 database in Cloudflare Dashboard:
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "karthik_movies_db",
+  //     "database_id": "YOUR_D1_DATABASE_ID",
+  //     "migrations_dir": "migrations"
+  //   }
+  // ]
+}

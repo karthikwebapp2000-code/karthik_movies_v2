@@ -1,0 +1,222 @@
+import { useEffect, useState } from "react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { useAuth } from "../../auth/AuthProvider";
+import { adminApi, type AdminOverview, type StagedTheatreRow } from "../../lib/adminApi";
+import { SeatLayoutEditor } from "./SeatLayoutEditor";
+
+type AdminTab = "overview" | "staging" | "seating" | "audit";
+
+export function AdminDashboard() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const [authorized, setAuthorized] = useState<boolean | null>(null);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [staging, setStaging] = useState<StagedTheatreRow[]>([]);
+  const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [importCityId, setImportCityId] = useState("city-madurai");
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setAuthorized(false);
+      return;
+    }
+    adminApi
+      .getStatus(user)
+      .then(async () => {
+        setAuthorized(true);
+        const [ov, st] = await Promise.all([
+          adminApi.getOverview(user),
+          adminApi.getStaging(user, "PENDING"),
+        ]);
+        setOverview(ov.overview);
+        setStaging(st.staging);
+      })
+      .catch(() => setAuthorized(false));
+  }, [user]);
+
+  if (!user || authorized === false) {
+    return (
+      <section className="mx-auto max-w-3xl rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-center">
+        <ShieldAlert className="mx-auto mb-3 text-amber-400" size={32} />
+        <h2 className="text-lg font-semibold text-white">Administrator Access Required</h2>
+        <p className="mt-1 text-sm text-zinc-400">
+          Sign in with an account holding the server-verified Firebase <code className="text-amber-300">admin</code> claim.
+        </p>
+      </section>
+    );
+  }
+
+  if (authorized === null) {
+    return <p className="p-6 text-center text-sm text-zinc-400">Verifying admin privileges...</p>;
+  }
+
+  async function handleTriggerImport() {
+    if (!user) return;
+    setStatusMsg("Running OpenStreetMap city import...");
+    try {
+      const res = await adminApi.triggerOsmImport(user, importCityId);
+      const st = await adminApi.getStaging(user, "PENDING");
+      setStaging(st.staging);
+      setStatusMsg(`Fetched ${res.summary.recordsFetched}, staged ${res.summary.recordsStaged}.`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Import failed.");
+    }
+  }
+
+  async function handleTamilNaduImport() {
+    if (!user) return;
+    setStatusMsg("Fetching all mapped Tamil Nadu cinemas from OpenStreetMap (ODbL)...");
+    try {
+      const res = await adminApi.triggerOsmStateImport(user, "TN");
+      const st = await adminApi.getStaging(user, "PENDING");
+      setStaging(st.staging);
+      setStatusMsg(
+        `Tamil Nadu import done: ${res.summary.recordsFetched} fetched, ${res.summary.recordsStaged} staged (${res.summary.duplicatesFlagged} duplicates flagged).`
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Tamil Nadu import failed.");
+    }
+  }
+
+  async function handleReview(id: string, decision: "APPROVE" | "REJECT") {
+    if (!user) return;
+    await adminApi.reviewStaging(user, id, decision);
+    setStaging((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  async function loadAuditLogs() {
+    if (!user) return;
+    const res = await adminApi.getAuditLogs(user);
+    setAuditLogs(res.auditLogs);
+  }
+
+  return (
+    <section className="mx-auto max-w-5xl space-y-5 p-4 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="text-amber-400" size={22} />
+          <h2 className="text-xl font-bold">KARTHIK.MOVIES Admin Dashboard</h2>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(["overview", "staging", "seating", "audit"] as AdminTab[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTab(t);
+                if (t === "audit") void loadAuditLogs();
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium uppercase ${
+                tab === t ? "bg-amber-500 text-black" : "bg-zinc-900 text-zinc-300"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {tab === "overview" && overview && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {[
+            ["Verified Theatres", overview.verifiedTheatres],
+            ["Pending Review", overview.pendingStaging],
+            ["Active Screens", overview.totalScreens],
+            ["Seat Layouts", overview.totalLayouts],
+            ["Import Runs", overview.totalImportRuns],
+          ].map(([label, val]) => (
+            <div key={String(label)} className="rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+              <div className="text-xs text-zinc-400">{label}</div>
+              <div className="mt-1 text-2xl font-bold text-amber-400">{val}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "staging" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+            <select
+              value={importCityId}
+              onChange={(e) => setImportCityId(e.target.value)}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+            >
+              <option value="city-chennai">Chennai (TN)</option>
+              <option value="city-madurai">Madurai (TN)</option>
+              <option value="city-coimbatore">Coimbatore (TN)</option>
+              <option value="city-trichy">Tiruchirappalli (TN)</option>
+              <option value="city-salem">Salem (TN)</option>
+              <option value="city-tirunelveli">Tirunelveli (TN)</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleTriggerImport}
+              className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Import City
+            </button>
+            <button
+              type="button"
+              onClick={handleTamilNaduImport}
+              className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-black"
+            >
+              1-Click Import All Tamil Nadu (OSM)
+            </button>
+            {statusMsg && <span className="text-xs text-zinc-300">{statusMsg}</span>}
+          </div>
+
+          <div className="space-y-2">
+            {staging.length === 0 ? (
+              <p className="text-sm text-zinc-400">No pending staged theatres.</p>
+            ) : (
+              staging.map((row) => (
+                <div
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                >
+                  <div>
+                    <div className="font-medium">{row.normalized_name}</div>
+                    <div className="text-xs text-zinc-400">
+                      {row.city_name ?? "Unknown city"} · {row.source_record_id}
+                      {row.duplicate_of_theatre_id ? " · ⚠️ Possible duplicate" : ""}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleReview(row.id, "APPROVE")}
+                      className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleReview(row.id, "REJECT")}
+                      className="rounded-md bg-rose-700 px-3 py-1 text-xs font-semibold text-white"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "seating" && <SeatLayoutEditor user={user} />}
+
+      {tab === "audit" && (
+        <div className="space-y-2">
+          {auditLogs.map((log) => (
+            <div key={String(log.id)} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs">
+              <span className="font-semibold text-amber-400">{String(log.action)}</span> ·{" "}
+              {String(log.target_type)} ({String(log.target_id)}) · {String(log.created_at)}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

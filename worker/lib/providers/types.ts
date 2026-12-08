@@ -34,7 +34,7 @@ export class UnconfiguredTicketingProvider implements TicketingProviderAdapter {
     return "UNCONFIGURED";
   }
 
-  async confirmSeats(): Promise<ProviderReservationResult> {
+  async confirmSeats(_req: ProviderReservationRequest): Promise<ProviderReservationResult> {
     return {
       confirmed: false,
       providerName: this.name,
@@ -52,7 +52,11 @@ export class UnconfiguredPaymentProvider implements PaymentProviderAdapter {
     return "UNCONFIGURED";
   }
 
-  async confirmSeats(_req: ProviderReservationRequest): Promise<ProviderReservationResult> {
+  async verifyPayment(
+    _paymentIntentId: string,
+    _amountPaise: number
+  ): Promise<{ verified: boolean; reason?: string }> {
+    return {
       verified: false,
       reason: "Payment gateway is not configured.",
     };

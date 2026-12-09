@@ -40,8 +40,6 @@ export async function handleTheatresSearchRequest(
     bindings.push(state.toUpperCase());
   }
   if (city) {
-    // Match the denormalized OSM city first, then the relational city name. For legacy
-    // OSM rows without either city value, address matching is a best-effort fallback.
     clauses.push(`(
       LOWER(COALESCE(NULLIF(TRIM(t.city), ''), c.name, '')) = LOWER(?)
       OR (NULLIF(TRIM(t.city), '') IS NULL AND LOWER(COALESCE(t.address, '')) LIKE ?)

@@ -5,7 +5,6 @@ import { usePathname } from "./lib/router";
 import {
   AdminRoutePage,
   LegalPage,
-  LocationSelectPage,
   MoviesDiscoveryPage,
   PageShell,
   ProfileAndAccountPage,
@@ -13,6 +12,7 @@ import {
   TheatreDetailsPage,
 } from "./pages/Pages";
 import { TheatreDirectoryPage } from "./pages/TheatreDirectoryPage";
+import { LocationSelectPage } from "./pages/LocationSelectPage";
 import { ContributePage } from "./pages/ContributePage";
 
 function readSavedCity(): string {

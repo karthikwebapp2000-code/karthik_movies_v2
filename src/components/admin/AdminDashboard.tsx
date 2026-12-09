@@ -13,6 +13,7 @@ import { SeatLayoutEditor } from "./SeatLayoutEditor";
 type AdminTab = "overview" | "staging" | "seating" | "audit";
 type AdminVerification = { uid: string; isAdminVerified: boolean };
 type DirectoryQueueMode = "most_requested" | "all" | "mapped";
+const ADMIN_THEATRES_PAGE_SIZE = 24;
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -31,6 +32,10 @@ export function AdminDashboard() {
   const [selectedIsoState, setSelectedIsoState] = useState("IN-TN");
   const [queueMode, setQueueMode] = useState<DirectoryQueueMode>("most_requested");
   const [directoryTheatres, setDirectoryTheatres] = useState<AdminTheatreRow[]>([]);
+  const [directoryTotal, setDirectoryTotal] = useState(0);
+  const [directoryPage, setDirectoryPage] = useState(1);
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [directoryLoading, setDirectoryLoading] = useState(false);
   const [selectedSeatingTheatreId, setSelectedSeatingTheatreId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
   const [importCityId, setImportCityId] = useState("city-madurai");
@@ -49,9 +54,7 @@ export function AdminDashboard() {
         setStates(list);
         if (list.length > 0) {
           const hasTn = list.some((s) => (s.iso_code ?? `IN-${s.id}`) === "IN-TN");
-          if (!hasTn) {
-            setSelectedIsoState(list[0].iso_code ?? `IN-${list[0].id}`);
-          }
+          if (!hasTn) setSelectedIsoState(list[0].iso_code ?? `IN-${list[0].id}`);
         }
       })
       .catch(() => {
@@ -90,7 +93,7 @@ export function AdminDashboard() {
       const [overviewResult, stagingResult, theatresResult] = await Promise.allSettled([
         adminApi.getOverview(activeUser),
         adminApi.getStaging(activeUser, "PENDING"),
-        adminApi.getTheatres(activeUser, { filter: "unmapped", sort: "most_requested", limit: 50 }),
+        adminApi.getTheatres(activeUser, { filter: "unmapped", sort: "most_requested", limit: ADMIN_THEATRES_PAGE_SIZE, offset: 0 }),
       ]);
       if (cancelled) return;
 
@@ -107,6 +110,7 @@ export function AdminDashboard() {
       }
       if (theatresResult.status === "fulfilled") {
         setDirectoryTheatres(theatresResult.value.theatres);
+        setDirectoryTotal(theatresResult.value.total);
       }
       if (errors.length > 0) setDashboardError(errors.join(" "));
     })();
@@ -116,20 +120,30 @@ export function AdminDashboard() {
     };
   }, [authReady, uid]);
 
-  async function refreshDirectoryQueue(mode: DirectoryQueueMode) {
+  async function refreshDirectoryQueue(
+    mode: DirectoryQueueMode,
+    requestedPage = directoryPage,
+    requestedSearch = directorySearch
+  ) {
     const activeUser = userRef.current;
     if (!activeUser) return;
+    setDirectoryLoading(true);
     try {
-      const params =
-        mode === "most_requested"
-          ? { filter: "unmapped" as const, sort: "most_requested" as const, limit: 50 }
-          : mode === "mapped"
-          ? { filter: "mapped" as const, sort: "name" as const, limit: 50 }
-          : { filter: "all" as const, sort: "name" as const, limit: 50 };
+      const params = {
+        filter: mode === "most_requested" ? "unmapped" as const : mode === "mapped" ? "mapped" as const : "all" as const,
+        sort: mode === "most_requested" ? "most_requested" as const : "name" as const,
+        limit: ADMIN_THEATRES_PAGE_SIZE,
+        offset: (requestedPage - 1) * ADMIN_THEATRES_PAGE_SIZE,
+        ...(requestedSearch.trim() ? { q: requestedSearch.trim() } : {}),
+      };
       const res = await adminApi.getTheatres(activeUser, params);
       setDirectoryTheatres(res.theatres);
+      setDirectoryTotal(res.total);
+      setDashboardError(null);
     } catch (err) {
       setDashboardError(errorMessage(err, "Could not load theatre queue."));
+    } finally {
+      setDirectoryLoading(false);
     }
   }
 
@@ -146,8 +160,7 @@ export function AdminDashboard() {
         <ShieldAlert className="mx-auto mb-3 text-amber-400" size={32} />
         <h2 className="text-lg font-semibold text-white">Administrator Access Required</h2>
         <p className="mt-1 text-sm text-zinc-400">
-          Sign in with an account holding the server-verified Firebase{" "}
-          <code className="text-amber-300">admin</code> claim.
+          Sign in with an account holding the server-verified Firebase <code className="text-amber-300">admin</code> claim.
         </p>
       </section>
     );
@@ -181,9 +194,7 @@ export function AdminDashboard() {
         adminApi.getOverview(activeUser),
         refreshDirectoryQueue(queueMode),
       ]);
-      if (overviewRes.status === "fulfilled") {
-        setOverview(overviewRes.value.overview);
-      }
+      if (overviewRes.status === "fulfilled") setOverview(overviewRes.value.overview);
       const upserted = res.summary.recordsUpserted ?? res.summary.recordsStaged;
       setStatusMsg(
         `${res.summary.isoCode ?? selectedIsoState} import complete: ${res.summary.recordsFetched} fetched, ${upserted} upserted into D1.`
@@ -218,6 +229,10 @@ export function AdminDashboard() {
     }
   }
 
+  const directoryPageCount = Math.ceil(directoryTotal / ADMIN_THEATRES_PAGE_SIZE);
+  const directoryFirst = directoryTotal === 0 ? 0 : (directoryPage - 1) * ADMIN_THEATRES_PAGE_SIZE + 1;
+  const directoryLast = Math.min(directoryPage * ADMIN_THEATRES_PAGE_SIZE, directoryTotal);
+
   return (
     <section className="mx-auto max-w-5xl space-y-5 p-4 text-white">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -246,10 +261,7 @@ export function AdminDashboard() {
       </div>
 
       {dashboardError && (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-200"
-        >
+        <div role="alert" className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-200">
           {dashboardError}
         </div>
       )}
@@ -274,20 +286,19 @@ export function AdminDashboard() {
           )}
 
           <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-white">Theatre Mapping Priority Queue</h3>
-                <p className="text-xs text-zinc-400">
-                  Prioritize unmapped theatres with the highest user demand (`request_count`).
-                </p>
+                <h3 className="text-sm font-semibold text-white">Theatre Directory</h3>
+                <p className="text-xs text-zinc-400">Browse the directory one page at a time, and search by theatre, city, or district.</p>
               </div>
               <select
                 aria-label="Theatre queue sort and filter"
                 value={queueMode}
-                onChange={(e) => {
-                  const next = e.target.value as DirectoryQueueMode;
+                onChange={(event) => {
+                  const next = event.target.value as DirectoryQueueMode;
                   setQueueMode(next);
-                  void refreshDirectoryQueue(next);
+                  setDirectoryPage(1);
+                  void refreshDirectoryQueue(next, 1);
                 }}
                 className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-white"
               >
@@ -296,9 +307,27 @@ export function AdminDashboard() {
                 <option value="mapped">Mapped Only</option>
               </select>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="search"
+                value={directorySearch}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDirectorySearch(value);
+                  setDirectoryPage(1);
+                  void refreshDirectoryQueue(queueMode, 1, value);
+                }}
+                placeholder="Search theatre, city, or district..."
+                aria-label="Search admin theatre directory"
+                className="w-full max-w-sm rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white"
+              />
+              <span className="text-xs text-zinc-400">{directoryTotal} matching theatres</span>
+            </div>
 
-            {directoryTheatres.length === 0 ? (
-              <p className="text-xs text-zinc-400">No theatres matched this queue filter yet.</p>
+            {directoryLoading ? (
+              <p className="text-xs text-zinc-400" role="status">Loading theatre directory...</p>
+            ) : directoryTheatres.length === 0 ? (
+              <p className="text-xs text-zinc-400">No theatres matched this filter.</p>
             ) : (
               <div className="space-y-2">
                 {directoryTheatres.map((t) => (
@@ -309,13 +338,9 @@ export function AdminDashboard() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-white">{t.name}</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            t.has_seat_map === 1
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-amber-500/20 text-amber-300"
-                          }`}
-                        >
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          t.has_seat_map === 1 ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
+                        }`}>
                           {t.has_seat_map === 1 ? "Mapped" : "Unmapped"}
                         </span>
                         <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
@@ -341,6 +366,37 @@ export function AdminDashboard() {
                 ))}
               </div>
             )}
+
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-zinc-800 pt-3 sm:flex-row">
+              <p className="text-xs text-zinc-400" aria-live="polite">
+                Showing {directoryFirst}–{directoryLast} of {directoryTotal} theatres
+              </p>
+              {directoryPageCount > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextPage = Math.max(1, directoryPage - 1);
+                      setDirectoryPage(nextPage);
+                      void refreshDirectoryQueue(queueMode, nextPage);
+                    }}
+                    disabled={directoryPage <= 1 || directoryLoading}
+                    className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-white disabled:opacity-40"
+                  >Previous</button>
+                  <span className="text-xs text-zinc-300">Page {directoryPage} of {directoryPageCount}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextPage = Math.min(directoryPageCount, directoryPage + 1);
+                      setDirectoryPage(nextPage);
+                      void refreshDirectoryQueue(queueMode, nextPage);
+                    }}
+                    disabled={directoryPage >= directoryPageCount || directoryLoading}
+                    className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-white disabled:opacity-40"
+                  >Next</button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -352,37 +408,21 @@ export function AdminDashboard() {
               <select
                 aria-label="Indian State or Union Territory"
                 value={selectedIsoState}
-                onChange={(e) => setSelectedIsoState(e.target.value)}
+                onChange={(event) => setSelectedIsoState(event.target.value)}
                 className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white"
               >
-                {states.length === 0 ? (
-                  <option value="IN-TN">Tamil Nadu (IN-TN)</option>
-                ) : (
-                  states.map((s) => {
-                    const iso = s.iso_code ?? `IN-${s.id}`;
-                    return (
-                      <option key={iso} value={iso}>
-                        {s.name} ({iso})
-                      </option>
-                    );
-                  })
-                )}
+                {states.length === 0 ? <option value="IN-TN">Tamil Nadu (IN-TN)</option> : states.map((state) => {
+                  const iso = state.iso_code ?? `IN-${state.id}`;
+                  return <option key={iso} value={iso}>{state.name} ({iso})</option>;
+                })}
               </select>
-              <button
-                type="button"
-                onClick={handleStateImport}
-                className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-black"
-              >
+              <button type="button" onClick={handleStateImport} className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-black">
                 Import State Theatres (OSM)
               </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3">
-              <select
-                value={importCityId}
-                onChange={(e) => setImportCityId(e.target.value)}
-                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-              >
+              <select value={importCityId} onChange={(event) => setImportCityId(event.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm">
                 <option value="city-chennai">Chennai (TN)</option>
                 <option value="city-madurai">Madurai (TN)</option>
                 <option value="city-coimbatore">Coimbatore (TN)</option>
@@ -390,11 +430,7 @@ export function AdminDashboard() {
                 <option value="city-salem">Salem (TN)</option>
                 <option value="city-tirunelveli">Tirunelveli (TN)</option>
               </select>
-              <button
-                type="button"
-                onClick={handleTriggerImport}
-                className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-semibold text-white"
-              >
+              <button type="button" onClick={handleTriggerImport} className="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-semibold text-white">
                 Import City
               </button>
               {statusMsg && <span className="text-xs text-zinc-300">{statusMsg}</span>}
@@ -402,54 +438,29 @@ export function AdminDashboard() {
           </div>
 
           <div className="space-y-2">
-            {staging.length === 0 ? (
-              <p className="text-sm text-zinc-400">No pending staged theatres.</p>
-            ) : (
-              staging.map((row) => (
-                <div
-                  key={row.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3"
-                >
-                  <div>
-                    <div className="font-medium">{row.normalized_name}</div>
-                    <div className="text-xs text-zinc-400">
-                      {row.city_name ?? "Unknown city"} · {row.source_record_id}
-                      {row.duplicate_of_theatre_id ? " · ⚠️ Possible duplicate" : ""}
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleReview(row.id, "APPROVE")}
-                      className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleReview(row.id, "REJECT")}
-                      className="rounded-md bg-rose-700 px-3 py-1 text-xs font-semibold text-white"
-                    >
-                      Reject
-                    </button>
-                  </div>
+            {staging.length === 0 ? <p className="text-sm text-zinc-400">No pending staged theatres.</p> : staging.map((row) => (
+              <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div>
+                  <div className="font-medium">{row.normalized_name}</div>
+                  <div className="text-xs text-zinc-400">{row.city_name ?? "Unknown city"} · {row.source_record_id}{row.duplicate_of_theatre_id ? " · ⚠️ Possible duplicate" : ""}</div>
                 </div>
-              ))
-            )}
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void handleReview(row.id, "APPROVE")} className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white">Approve</button>
+                  <button type="button" onClick={() => void handleReview(row.id, "REJECT")} className="rounded-md bg-rose-700 px-3 py-1 text-xs font-semibold text-white">Reject</button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {tab === "seating" && (
-        <SeatLayoutEditor user={user} initialTheatreId={selectedSeatingTheatreId} />
-      )}
+      {tab === "seating" && <SeatLayoutEditor user={user} initialTheatreId={selectedSeatingTheatreId} />}
 
       {tab === "audit" && (
         <div className="space-y-2">
           {auditLogs.map((log) => (
             <div key={String(log.id)} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs">
-              <span className="font-semibold text-amber-400">{String(log.action)}</span> ·{" "}
-              {String(log.target_type)} ({String(log.target_id)}) · {String(log.created_at)}
+              <span className="font-semibold text-amber-400">{String(log.action)}</span> · {String(log.target_type)} ({String(log.target_id)}) · {String(log.created_at)}
             </div>
           ))}
         </div>

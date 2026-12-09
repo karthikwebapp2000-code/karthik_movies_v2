@@ -137,7 +137,7 @@ export const adminApi = {
     if (params.limit !== undefined) qs.set("limit", String(params.limit));
     if (params.offset !== undefined) qs.set("offset", String(params.offset));
     const query = qs.toString();
-    return adminRequest<{ ok: boolean; theatres: AdminTheatreRow[]; filter: string; sort: string }>(
+    return adminRequest<{ ok: boolean; theatres: AdminTheatreRow[]; filter: string; sort: string; total: number }>(
       user,
       `/api/v1/admin/theatres${query ? `?${query}` : ""}`
     );
@@ -250,10 +250,7 @@ export const adminApi = {
       body: JSON.stringify(payload),
     }),
   getAuditLogs: (user: User) =>
-    adminRequest<{ ok: boolean; auditLogs: Array<Record<string, unknown>> }>(
-      user,
-      "/api/v1/admin/audit-logs"
-    ),
+    adminRequest<{ ok: boolean; auditLogs: Array<Record<string, unknown>> }>(user, "/api/v1/admin/audit-logs"),
   parseSeatScreenshot: (
     user: User,
     payload: { imageBase64: string; mimeType: string; screenName?: string }

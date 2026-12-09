@@ -39,45 +39,79 @@ export async function handleParseSeatScreenshot(
     );
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${encodeURIComponent(
     geminiApiKey
   )}`;
 
-  const prompt = `Analyze this cinema seat layout screenshot for "${parsed.data.screenName}".
-Return ONLY plain text in this exact format (no markdown fences):
-[Tier Name | upper or lower]
-ROWLABEL: XXXXX__XXXXX
+  const prompt = `Analyze this cinema seat layout screenshot for "${parsed.data.screenName}" with extreme precision.
+Output ONLY raw Multi-Tier Text Pattern text in this exact structure, with no markdown, code fences, explanations, or extra text:
+[Tier Name | upper]
+A: __XXXXXX
+B: XXXXXX__XXXXXX
 
-Rules:
-- Use X for each seat and _ for each aisle gap.
-- Preserve exact row labels from back/top to front/bottom.`;
+[Tier Name | lower]
+C: XXXXXXXXX
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: parsed.data.mimeType, data: parsed.data.imageBase64 } },
-          ],
-        },
-      ],
-    }),
-  });
+Strict extraction rules:
+- Include each tier using exactly [Tier Name | upper] or [Tier Name | lower], followed by its rows in ROW: PATTERN format.
+- Preserve the visible tier/section names and exact row labels, in screenshot order.
+- Count every standard square seat box as X (one seat).
+- CRITICAL: Count every wider rectangular box, including double-width sofa/couple seats at row ends or back rows, as XX (two seats). Never represent a wide box as one X.
+- Use _ for each empty aisle gap and for left-indented empty spaces such as Row A, so columns align vertically across rows.
+- Do not invent seats or omit visible seats. Check each row's pattern against the physical seat boxes before responding.`;
 
-  if (!res.ok) {
-    return errorResponse("UPSTREAM_ERROR", `Gemini API returned ${res.status}.`, 502, corsHeaders);
+  // The client may send either bare base64 or a complete data URL.
+  const cleanBase64 = parsed.data.imageBase64
+    .trim()
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "")
+    .replace(/\s/g, "");
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: parsed.data.mimeType,
+                  data: cleanBase64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      }),
+    });
+
+    if (!res.ok) {
+      return errorResponse("UPSTREAM_ERROR", `Gemini API returned ${res.status}.`, 502, corsHeaders);
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("\n").trim();
+    if (!rawText) {
+      return errorResponse("UPSTREAM_ERROR", "Gemini returned an empty response.", 502, corsHeaders);
+    }
+
+    // Remove accidental fenced-code wrappers while preserving the pattern itself.
+    const pattern = rawText
+      .replace(/^\s*```(?:[a-zA-Z0-9_-]+)?\s*/i, "")
+      .replace(/\s*```\s*$/i, "")
+      .trim();
+    if (!pattern) {
+      return errorResponse("UPSTREAM_ERROR", "Gemini returned an empty seating pattern.", 502, corsHeaders);
+    }
+
+    return jsonResponse({ ok: true, source: "gemini-2.5-pro", pattern }, 200, corsHeaders);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to parse seat screenshot.";
+    return errorResponse("PARSER_EXCEPTION", message, 500, corsHeaders);
   }
-
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!text) {
-    return errorResponse("UPSTREAM_ERROR", "Gemini returned an empty response.", 502, corsHeaders);
-  }
-
-  return jsonResponse({ ok: true, source: "gemini-2.5-flash", pattern: text }, 200, corsHeaders);
 }

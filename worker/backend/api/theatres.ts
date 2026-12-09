@@ -9,7 +9,7 @@ const theatreQuerySchema = z.object({
     .enum(["MULTIPLEX", "SINGLE_SCREEN", "PREMIUM", "LUXURY", "IMAX", "4DX", "INDEPENDENT", "RURAL"])
     .optional(),
   mappedOnly: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
+  limit: z.coerce.number().int().min(1).max(1000).default(1000),
   offset: z.coerce.number().int().min(0).default(0),
 });
 

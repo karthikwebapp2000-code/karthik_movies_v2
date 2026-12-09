@@ -4,7 +4,6 @@ import { AuthPanel } from "./auth/AuthPanel";
 import { usePathname } from "./lib/router";
 import {
   AdminRoutePage,
-  ContributePage,
   LegalPage,
   LocationSelectPage,
   MoviesDiscoveryPage,
@@ -14,6 +13,7 @@ import {
   TheatreDetailsPage,
   TheatreSearchPage,
 } from "./pages/Pages";
+import { ContributePage } from "./pages/ContributePage";
 
 export default function App() {
   const [fullPath, navigate] = usePathname();

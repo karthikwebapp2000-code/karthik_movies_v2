@@ -15,6 +15,14 @@ import {
 import { TheatreDirectoryPage } from "./pages/TheatreDirectoryPage";
 import { ContributePage } from "./pages/ContributePage";
 
+function readSavedCity(): string {
+  try {
+    return window.localStorage.getItem("selectedCity")?.trim() || "Madurai";
+  } catch {
+    return "Madurai";
+  }
+}
+
 export default function App() {
   const [fullPath, navigate] = usePathname();
   const [pathname, search] = fullPath.split("?");
@@ -22,7 +30,17 @@ export default function App() {
   const screenId = queryParams.get("screenId") ?? undefined;
 
   const [mobileMenu, setMobileMenu] = useState(false);
-  const [selectedCity, setSelectedCity] = useState("Madurai");
+  const [selectedCity, setSelectedCity] = useState(readSavedCity);
+
+  function updateSelectedCity(city: string) {
+    const nextCity = city.trim() || "Madurai";
+    setSelectedCity(nextCity);
+    try {
+      window.localStorage.setItem("selectedCity", nextCity);
+    } catch {
+      // Keep the in-memory selection if browser storage is unavailable.
+    }
+  }
 
   function renderRoute() {
     if (pathname === "/" || pathname === "/movies") return <MoviesDiscoveryPage onNavigate={navigate} />;
@@ -40,9 +58,11 @@ export default function App() {
       );
     }
     if (pathname === "/location") {
-      return <LocationSelectPage selectedCity={selectedCity} onSelectCity={setSelectedCity} onNavigate={navigate} />;
+      return <LocationSelectPage selectedCity={selectedCity} onSelectCity={updateSelectedCity} onNavigate={navigate} />;
     }
-    if (pathname === "/theatres" || pathname === "/showtimes") return <TheatreDirectoryPage onNavigate={navigate} />;
+    if (pathname === "/theatres" || pathname === "/showtimes") {
+      return <TheatreDirectoryPage onNavigate={navigate} selectedCity={selectedCity} />;
+    }
     if (pathname.startsWith("/theatres/")) {
       const theatreId = pathname.replace("/theatres/", "");
       return <TheatreDetailsPage theatreId={theatreId} onNavigate={navigate} />;

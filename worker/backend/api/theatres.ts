@@ -40,8 +40,14 @@ export async function handleTheatresSearchRequest(
     bindings.push(state.toUpperCase());
   }
   if (city) {
-    clauses.push("c.slug = ?");
-    bindings.push(city.toLowerCase());
+    // Match the denormalized OSM city first, then the relational city name. For legacy
+    // OSM rows without either city value, address matching is a best-effort fallback.
+    clauses.push(`(
+      LOWER(COALESCE(NULLIF(TRIM(t.city), ''), c.name, '')) = LOWER(?)
+      OR (NULLIF(TRIM(t.city), '') IS NULL AND LOWER(COALESCE(t.address, '')) LIKE ?)
+      OR c.slug = ?
+    )`);
+    bindings.push(city, `%${city.toLowerCase()}%`, city.toLowerCase());
   }
   if (type) {
     clauses.push("t.cinema_type = ?");

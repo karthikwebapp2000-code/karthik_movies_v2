@@ -26,11 +26,18 @@ function pageNumbers(current: number, total: number): Array<number | "ellipsis-s
   return pages;
 }
 
-export function TheatreDirectoryPage({ onNavigate }: { onNavigate: (to: string) => void }) {
+export function TheatreDirectoryPage({
+  onNavigate,
+  selectedCity,
+}: {
+  onNavigate: (to: string) => void;
+  selectedCity: string;
+}) {
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [allIndia, setAllIndia] = useState(false);
   const [states, setStates] = useState<StateOption[]>([]);
   const [theatres, setTheatres] = useState<Theatre[]>([]);
   const [total, setTotal] = useState(0);
@@ -64,6 +71,7 @@ export function TheatreDirectoryPage({ onNavigate }: { onNavigate: (to: string) 
     if (debouncedSearch) params.set("search", debouncedSearch);
     if (stateFilter) params.set("state", stateFilter);
     if (typeFilter) params.set("type", typeFilter);
+    if (!allIndia && selectedCity.trim()) params.set("city", selectedCity.trim());
 
     setLoading(true);
     setLoadError(null);
@@ -86,7 +94,7 @@ export function TheatreDirectoryPage({ onNavigate }: { onNavigate: (to: string) 
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, stateFilter, typeFilter, page]);
+  }, [debouncedSearch, stateFilter, typeFilter, page, selectedCity, allIndia]);
 
   const totalPages = Math.ceil(total / PAGE_SIZE);
   const firstResult = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
@@ -94,48 +102,77 @@ export function TheatreDirectoryPage({ onNavigate }: { onNavigate: (to: string) 
 
   return (
     <PageShell title="India Verified Theatre Directory" subtitle="Only admin-verified theatres from Cloudflare D1 appear here.">
-      <div className="flex flex-wrap gap-3">
-        <input
-          type="search"
-          value={searchText}
-          onChange={(event) => {
-            setSearchText(event.target.value);
-            setPage(1);
-          }}
-          placeholder="Search theatre name..."
-          aria-label="Search theatres by name"
-          className="w-full max-w-xs rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm text-white"
-        />
-        <select
-          value={stateFilter}
-          onChange={(event) => {
-            setStateFilter(event.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by state"
-          className="min-w-52 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white"
-        >
-          <option value="">All States &amp; Union Territories</option>
-          {states.map((state) => (
-            <option key={state.id} value={state.id}>{state.name}</option>
-          ))}
-        </select>
-        <select
-          value={typeFilter}
-          onChange={(event) => {
-            setTypeFilter(event.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by theatre format"
-          className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white"
-        >
-          <option value="">All Formats</option>
-          <option value="MULTIPLEX">Multiplex</option>
-          <option value="SINGLE_SCREEN">Single Screen</option>
-          <option value="IMAX">IMAX</option>
-          <option value="4DX">4DX</option>
-          <option value="LUXURY">Luxury</option>
-        </select>
+      <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Showing Theatres in {allIndia ? "India" : (selectedCity || "India")}
+            </h2>
+            {!allIndia && (
+              <button
+                type="button"
+                onClick={() => onNavigate("/location")}
+                className="mt-1 text-sm font-medium text-amber-400 hover:text-amber-300"
+              >
+                Change City
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setAllIndia((current) => !current);
+              setPage(1);
+            }}
+            aria-pressed={allIndia}
+            className="rounded-lg border border-amber-500/60 px-3 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/10"
+          >
+            {allIndia ? "Show Theatres in My City" : "Show All India Theatres"}
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <input
+            type="search"
+            value={searchText}
+            onChange={(event) => {
+              setSearchText(event.target.value);
+              setPage(1);
+            }}
+            placeholder="Search theatre name..."
+            aria-label="Search theatres by name"
+            className="w-full max-w-xs rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm text-white"
+          />
+          <select
+            value={stateFilter}
+            onChange={(event) => {
+              setStateFilter(event.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by state"
+            className="min-w-52 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white"
+          >
+            <option value="">All States &amp; Union Territories</option>
+            {states.map((state) => (
+              <option key={state.id} value={state.id}>{state.name}</option>
+            ))}
+          </select>
+          <select
+            value={typeFilter}
+            onChange={(event) => {
+              setTypeFilter(event.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by theatre format"
+            className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white"
+          >
+            <option value="">All Formats</option>
+            <option value="MULTIPLEX">Multiplex</option>
+            <option value="SINGLE_SCREEN">Single Screen</option>
+            <option value="IMAX">IMAX</option>
+            <option value="4DX">4DX</option>
+            <option value="LUXURY">Luxury</option>
+          </select>
+        </div>
       </div>
 
       {loadError ? (
@@ -144,7 +181,7 @@ export function TheatreDirectoryPage({ onNavigate }: { onNavigate: (to: string) 
         <p className="text-sm text-zinc-400" role="status">Loading theatres...</p>
       ) : theatres.length === 0 ? (
         <p className="text-sm text-zinc-400">
-          No verified theatres matched. Try changing your search or filters.
+          No verified theatres matched {allIndia ? "your filters" : `in ${selectedCity || "this city"}`}. Try changing your search or filters.
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">

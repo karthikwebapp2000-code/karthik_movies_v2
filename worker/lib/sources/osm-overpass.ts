@@ -15,9 +15,15 @@ export interface ExternalTheatreRecord {
   rawPayload: unknown;
 }
 
+export interface OverpassFetchResult {
+  records: ExternalTheatreRecord[];
+  rawCount: number;
+  debugQuery: string;
+}
+
 const OVERPASS_MIRRORS = [
-  "https://overpass.kumi.systems/api/interpreter",
   "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ] as const;
 
@@ -34,21 +40,27 @@ export interface OverpassElement {
 
 export class OverpassImportError extends Error {
   readonly details: string;
+  readonly debugQuery: string;
+  readonly lastStatus?: number;
+  readonly responsePreview?: string;
 
-  constructor(details: string) {
+  constructor(details: string, debugQuery: string, lastStatus?: number, responsePreview?: string) {
     super("All OpenStreetMap Overpass servers failed to return valid JSON.");
     this.name = "OverpassImportError";
     this.details = details;
+    this.debugQuery = debugQuery;
+    this.lastStatus = lastStatus;
+    this.responsePreview = responsePreview;
   }
 }
 
-/** Remove UI suffixes such as "(TN)" or "(IN-TN)" before using a name in Overpass QL. */
-export function stripBoundarySuffix(value: string): string {
-  return value.trim().replace(/\s*\((?:IN-)?[A-Z0-9-]{2,6}\)\s*$/i, "").trim();
+/** Remove UI suffixes such as "(TN)" or "(IN-TN)" before querying OSM. */
+export function cleanOsmPlaceName(value: string): string {
+  return value.trim().replace(/\s*\([^)]*\)\s*$/, "").trim();
 }
 
 function escapeOverpassRegex(value: string): string {
-  return stripBoundarySuffix(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return cleanOsmPlaceName(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function extractRemark(text: string): string | null {
@@ -117,8 +129,11 @@ export function mapOverpassElements(elements: OverpassElement[]): ExternalTheatr
   return records;
 }
 
-async function postOverpassQuery(query: string): Promise<ExternalTheatreRecord[]> {
+async function postOverpassQuery(query: string): Promise<OverpassFetchResult> {
   const failures: string[] = [];
+  let lastStatus: number | undefined;
+  let responsePreview = "";
+
   for (const endpoint of OVERPASS_MIRRORS) {
     try {
       const response = await fetch(endpoint, {
@@ -133,13 +148,15 @@ async function postOverpassQuery(query: string): Promise<ExternalTheatreRecord[]
       });
       const text = await response.text();
       const trimmed = text.trim();
+      lastStatus = response.status;
+      responsePreview = trimmed.slice(0, 150);
 
       if (!response.ok) {
-        failures.push(`${endpoint}: HTTP ${response.status}${extractRemark(text) ? ` - ${extractRemark(text)}` : ""}`);
+        failures.push(`${endpoint}: HTTP ${response.status}${extractRemark(text) ? ` - ${extractRemark(text)}` : ""}; response: ${responsePreview}`);
         continue;
       }
       if (!trimmed || trimmed.startsWith("<")) {
-        failures.push(`${endpoint}: ${extractRemark(text) ?? "returned an empty or non-JSON response"}`);
+        failures.push(`${endpoint}: ${extractRemark(text) ?? "returned an empty or non-JSON response"}; response: ${responsePreview}`);
         continue;
       }
 
@@ -147,86 +164,112 @@ async function postOverpassQuery(query: string): Promise<ExternalTheatreRecord[]
       try {
         payload = JSON.parse(trimmed) as { elements?: unknown };
       } catch {
-        failures.push(`${endpoint}: response was not valid JSON`);
+        failures.push(`${endpoint}: response was not valid JSON; response: ${responsePreview}`);
         continue;
       }
       if (!Array.isArray(payload.elements)) {
-        failures.push(`${endpoint}: JSON response did not contain an elements array`);
+        failures.push(`${endpoint}: JSON response did not contain an elements array; response: ${responsePreview}`);
         continue;
       }
-      return mapOverpassElements(payload.elements as OverpassElement[]);
+      const elements = payload.elements as OverpassElement[];
+      return { records: mapOverpassElements(elements), rawCount: elements.length, debugQuery: query };
     } catch (err) {
       failures.push(`${endpoint}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  throw new OverpassImportError(failures.join("; ").slice(0, 1500));
+  throw new OverpassImportError(failures.join("; ").slice(0, 2500), query, lastStatus, responsePreview);
+}
+
+function buildCityAreaQuery(cityName: string): string {
+  const safeName = escapeOverpassRegex(cityName);
+  return `
+[out:json][timeout:25];
+area["boundary"="administrative"]["name"~"^${safeName}",i]->.searchArea;
+(
+  node["amenity"="cinema"](area.searchArea);
+  way["amenity"="cinema"](area.searchArea);
+  relation["amenity"="cinema"](area.searchArea);
+);
+out center;
+`.trim();
+}
+
+function buildCityRadiusQuery(lat: number, lon: number, radius: number): string {
+  return `
+[out:json][timeout:25];
+(
+  node["amenity"="cinema"](around:${radius},${lat},${lon});
+  way["amenity"="cinema"](around:${radius},${lat},${lon});
+  relation["amenity"="cinema"](around:${radius},${lat},${lon});
+);
+out center;
+`.trim();
 }
 
 export async function fetchOsmCinemasNearCity(params: {
   cityLat: number;
   cityLng: number;
   cityName?: string;
-  stateName?: string;
-  stateIsoCode?: string;
   radiusMeters?: number;
-}): Promise<ExternalTheatreRecord[]> {
+}): Promise<OverpassFetchResult> {
   const radius = Math.min(Math.max(params.radiusMeters ?? 25000, 1000), 50000);
-  const cityName = params.cityName ? escapeOverpassRegex(params.cityName) : "";
-  const stateCode = params.stateIsoCode?.trim().toUpperCase();
-  const stateArea = stateCode
-    ? `area["ISO3166-2"="${stateCode.startsWith("IN-") ? stateCode : `IN-${stateCode}`}"]->.stateArea;`
-    : "";
-  const cityBoundaryFilter = cityName
-    ? `relation["boundary"="administrative"]["name"~"^${cityName}$",i]["admin_level"~"^(6|7|8|9|10)$"]${stateCode ? "(area.stateArea)" : ""};\n  way["boundary"="administrative"]["name"~"^${cityName}$",i]["admin_level"~"^(6|7|8|9|10)$"]${stateCode ? "(area.stateArea)" : ""};`
-    : `is_in(${params.cityLat},${params.cityLng})->.containingAreas;\n  area.containingAreas["admin_level"~"^(6|7|8|9|10)$"]->.cityAreas;`;
-  const boundarySet = cityName ? ".cityBoundaries" : ".cityAreas";
-  const boundaryDeclaration = cityName ? `(${cityBoundaryFilter})->.cityBoundaries;\n.cityBoundaries map_to_area->.cityAreas;` : cityBoundaryFilter;
-  const query = `
-[out:json][timeout:25];
-${stateArea}
-${boundaryDeclaration}
-(
-  node["amenity"="cinema"](area.cityAreas);
-  way["amenity"="cinema"](area.cityAreas);
-);
-out center tags;
-`.trim();
-  // Keep the variable explicit to make the intended city/district boundary source clear to future edits.
-  void boundarySet;
-  const boundaryResults = await postOverpassQuery(query);
-  if (boundaryResults.length > 0 || cityName || !stateCode) return boundaryResults;
+  const cityName = params.cityName ? cleanOsmPlaceName(params.cityName) : "";
 
-  // Some Overpass instances do not return areas for is_in(); retain a coordinate-radius fallback.
-  const fallbackQuery = `
-[out:json][timeout:25];
-(
-  node["amenity"="cinema"](around:${radius},${params.cityLat},${params.cityLng});
-  way["amenity"="cinema"](around:${radius},${params.cityLat},${params.cityLng});
-);
-out center tags;
-`.trim();
-  return postOverpassQuery(fallbackQuery);
+  if (cityName) {
+    const areaQuery = buildCityAreaQuery(cityName);
+    let areaResult: OverpassFetchResult | null = null;
+    let areaFailure: unknown;
+    try {
+      areaResult = await postOverpassQuery(areaQuery);
+      if (areaResult.rawCount > 0) return areaResult;
+    } catch (err) {
+      areaFailure = err;
+    }
+
+    const radiusQuery = buildCityRadiusQuery(params.cityLat, params.cityLng, radius);
+    try {
+      const radiusResult = await postOverpassQuery(radiusQuery);
+      return {
+        ...radiusResult,
+        debugQuery: `${areaQuery}\n\n// 25km radius fallback\n${radiusQuery}`,
+      };
+    } catch (radiusFailure) {
+      const details = [areaFailure, radiusFailure]
+        .filter(Boolean)
+        .map((err) => (err instanceof Error ? ("details" in err ? String(err.details) : err.message) : String(err)))
+        .join("; ");
+      if (radiusFailure instanceof OverpassImportError) {
+        throw new OverpassImportError(
+          details,
+          `${areaQuery}\n\n// 25km radius fallback\n${radiusQuery}`,
+          radiusFailure.lastStatus,
+          radiusFailure.responsePreview
+        );
+      }
+      throw radiusFailure;
+    }
+  }
+
+  const query = buildCityRadiusQuery(params.cityLat, params.cityLng, radius);
+  return postOverpassQuery(query);
 }
 
 /** State-wide Overpass query by ISO3166-2 code (e.g. "IN-TN" for Tamil Nadu). */
-export async function fetchOsmCinemasInState(iso3166_2: string, stateName?: string): Promise<ExternalTheatreRecord[]> {
+export async function fetchOsmCinemasInState(iso3166_2: string): Promise<OverpassFetchResult> {
   const normalized = iso3166_2.trim().toUpperCase();
   const isoCode = normalized.startsWith("IN-") ? normalized : `IN-${normalized}`;
   if (!/^IN-[A-Z0-9]{2,3}$/.test(isoCode)) {
     throw new Error(`Invalid ISO3166-2 state code: ${iso3166_2}`);
   }
-  const cleanStateName = stateName ? escapeOverpassRegex(stateName) : "";
-  const namedBoundaryQuery = cleanStateName
-    ? `\n  relation["boundary"="administrative"]["name"~"^${cleanStateName}$",i];\n  way["boundary"="administrative"]["name"~"^${cleanStateName}$",i];`
-    : "";
   const query = `
 [out:json][timeout:25];
 area["ISO3166-2"="${isoCode}"]->.stateArea;
 (
   node["amenity"="cinema"](area.stateArea);
-  way["amenity"="cinema"](area.stateArea);${namedBoundaryQuery}
+  way["amenity"="cinema"](area.stateArea);
+  relation["amenity"="cinema"](area.stateArea);
 );
-out center tags;
+out center;
 `.trim();
   return postOverpassQuery(query);
 }

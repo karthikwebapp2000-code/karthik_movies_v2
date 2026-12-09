@@ -4,13 +4,17 @@ import { errorResponse, jsonResponse } from "../../lib/http.ts";
 const theatreQuerySchema = z.object({
   state: z.string().trim().min(2).max(4).optional(),
   city: z.string().trim().min(1).max(80).optional(),
+  // `q` remains an alias for compatibility with existing clients.
+  search: z.string().trim().min(1).max(80).optional(),
   q: z.string().trim().min(1).max(80).optional(),
   type: z
     .enum(["MULTIPLEX", "SINGLE_SCREEN", "PREMIUM", "LUXURY", "IMAX", "4DX", "INDEPENDENT", "RURAL"])
     .optional(),
   mappedOnly: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(1000).default(1000),
-  offset: z.coerce.number().int().min(0).default(0),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(1000).default(24),
+  // Keep supporting legacy offset-based clients while page is the standard interface.
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export async function handleTheatresSearchRequest(
@@ -22,7 +26,8 @@ export async function handleTheatresSearchRequest(
   if (!parsed.success) {
     return errorResponse("VALIDATION_ERROR", "Invalid theatre search parameters.", 400, corsHeaders);
   }
-  const { state, city, q, type, mappedOnly, limit, offset } = parsed.data;
+  const { state, city, type, mappedOnly, page, limit, offset: requestedOffset } = parsed.data;
+  const search = parsed.data.search ?? parsed.data.q;
   const clauses = ["t.verification_status = 'VERIFIED'"];
   const bindings: unknown[] = [];
 
@@ -42,26 +47,37 @@ export async function handleTheatresSearchRequest(
     clauses.push("t.cinema_type = ?");
     bindings.push(type);
   }
-  if (q) {
-    clauses.push("(t.normalized_name LIKE ? OR t.area LIKE ?)");
-    const like = `%${q.toLowerCase()}%`;
+  if (search) {
+    clauses.push("(LOWER(t.name) LIKE ? OR t.normalized_name LIKE ?)");
+    const like = `%${search.toLowerCase()}%`;
     bindings.push(like, like);
   }
 
-  const sql = `
-    SELECT t.id, t.name, t.state_id, COALESCE(t.state, '') AS state, t.district, t.city_id,
-           COALESCE(t.city, c.name, '') AS city_name, t.area, t.address,
-           t.latitude, t.longitude, t.cinema_type, t.screen_count,
-           COALESCE(t.has_seat_map, 0) AS has_seat_map,
-           COALESCE(t.request_count, 0) AS request_count,
-           t.source_attribution, t.updated_at
-    FROM theatres t
-    LEFT JOIN cities c ON c.id = t.city_id
-    WHERE ${clauses.join(" AND ")}
-    ORDER BY COALESCE(t.has_seat_map, 0) DESC, t.name ASC
-    LIMIT ? OFFSET ?
-  `;
-  bindings.push(limit, offset);
-  const { results } = await db.prepare(sql).bind(...bindings).all();
-  return jsonResponse({ ok: true, theatres: results, limit, offset }, 200, corsHeaders);
+  const whereSql = clauses.join(" AND ");
+  const fromSql = "FROM theatres t LEFT JOIN cities c ON c.id = t.city_id";
+  const offset = requestedOffset ?? (page - 1) * limit;
+  const [countRow, theatreRows] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS total ${fromSql} WHERE ${whereSql}`).bind(...bindings).first<{ total: number }>(),
+    db
+      .prepare(
+        `SELECT t.id, t.name, t.state_id, COALESCE(t.state, '') AS state, t.district, t.city_id,
+                COALESCE(t.city, c.name, '') AS city_name, t.area, t.address,
+                t.latitude, t.longitude, t.cinema_type, t.screen_count,
+                COALESCE(t.has_seat_map, 0) AS has_seat_map,
+                COALESCE(t.request_count, 0) AS request_count,
+                t.source_attribution, t.updated_at
+         ${fromSql}
+         WHERE ${whereSql}
+         ORDER BY COALESCE(t.has_seat_map, 0) DESC, t.name ASC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(...bindings, limit, offset)
+      .all(),
+  ]);
+  const total = Number(countRow?.total ?? 0);
+  return jsonResponse(
+    { ok: true, theatres: theatreRows.results, total, page, limit, offset, totalPages: Math.ceil(total / limit) },
+    200,
+    corsHeaders
+  );
 }

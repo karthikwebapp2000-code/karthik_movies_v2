@@ -11,8 +11,8 @@ import {
   ProfileAndAccountPage,
   SeatExperiencePage,
   TheatreDetailsPage,
-  TheatreSearchPage,
 } from "./pages/Pages";
+import { TheatreDirectoryPage } from "./pages/TheatreDirectoryPage";
 import { ContributePage } from "./pages/ContributePage";
 
 export default function App() {
@@ -42,13 +42,10 @@ export default function App() {
     if (pathname === "/location") {
       return <LocationSelectPage selectedCity={selectedCity} onSelectCity={setSelectedCity} onNavigate={navigate} />;
     }
-    if (pathname === "/theatres") return <TheatreSearchPage onNavigate={navigate} />;
+    if (pathname === "/theatres" || pathname === "/showtimes") return <TheatreDirectoryPage onNavigate={navigate} />;
     if (pathname.startsWith("/theatres/")) {
       const theatreId = pathname.replace("/theatres/", "");
       return <TheatreDetailsPage theatreId={theatreId} onNavigate={navigate} />;
-    }
-    if (pathname === "/showtimes") {
-      return <TheatreSearchPage onNavigate={navigate} />;
     }
     if (pathname === "/seats/2d") return <SeatExperiencePage initialMode="2d" screenId={screenId} onNavigate={navigate} />;
     if (pathname === "/seats/3d") return <SeatExperiencePage initialMode="3d" screenId={screenId} onNavigate={navigate} />;

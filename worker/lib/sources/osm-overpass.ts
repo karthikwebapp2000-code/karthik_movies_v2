@@ -19,6 +19,7 @@ export interface OverpassFetchResult {
   records: ExternalTheatreRecord[];
   rawCount: number;
   debugQuery: string;
+  warnings?: string[];
 }
 
 const OVERPASS_MIRRORS = [
@@ -27,6 +28,9 @@ const OVERPASS_MIRRORS = [
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ] as const;
 const USER_AGENT = "KarthikMoviesAdmin/1.0 (admin@sendhurpandian.in)";
+const OVERPASS_REQUEST_TIMEOUT_MS = 12_000;
+const STATE_TILE_DEGREES = 1.5;
+const STATE_TILE_CONCURRENCY = 5;
 
 export interface OverpassElement {
   type: "node" | "way" | "relation";
@@ -83,7 +87,7 @@ export function mapOverpassElements(elements: OverpassElement[]): ExternalTheatr
     const tags = el.tags ?? {};
     const name = tags.name?.trim();
     if (!name) return [];
-    const lat = el.lat ?? el.center?.lat;
+    const latitude = el.lat ?? el.center?.lat;
     const longitude = el.lon ?? el.center?.lon;
     const cityName = tags["addr:city"]?.trim() || tags["is_in:city"]?.trim() || tags["addr:town"]?.trim() || tags["addr:village"]?.trim() || undefined;
     const districtName = tags["addr:district"]?.trim() || tags["is_in:district"]?.trim() || tags["addr:subdistrict"]?.trim() || undefined;
@@ -99,7 +103,7 @@ export function mapOverpassElements(elements: OverpassElement[]): ExternalTheatr
       districtName,
       stateName: tags["addr:state"]?.trim() || undefined,
       postalCode: tags["addr:postcode"]?.trim() || undefined,
-      latitude: lat,
+      latitude,
       longitude,
       operatorName: tags.operator?.trim() || undefined,
       screenCount: Number.isFinite(parsedScreens) && parsedScreens >= 1 ? Math.floor(parsedScreens) : 1,
@@ -118,9 +122,7 @@ async function lookupNominatim(placeName: string, context: string): Promise<Nomi
     signal: AbortSignal.timeout(10_000),
   });
   const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`Nominatim lookup failed with HTTP ${response.status}: ${text.trim().slice(0, 150)}`);
-  }
+  if (!response.ok) throw new Error(`Nominatim lookup failed with HTTP ${response.status}: ${text.trim().slice(0, 150)}`);
   let results: NominatimResult[];
   try {
     results = JSON.parse(text) as NominatimResult[];
@@ -148,7 +150,7 @@ async function postOverpassQuery(query: string): Promise<OverpassFetchResult> {
           Accept: "application/json",
         },
         body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(OVERPASS_REQUEST_TIMEOUT_MS),
       });
       const text = await response.text();
       const trimmed = text.trim();
@@ -194,7 +196,7 @@ out center;
 `.trim();
 }
 
-function stateBoundingBoxQuery(south: number, north: number, west: number, east: number): string {
+function stateBoundingBoxQuery(south: number, west: number, north: number, east: number): string {
   return `
 [out:json][timeout:25];
 (
@@ -204,6 +206,68 @@ function stateBoundingBoxQuery(south: number, north: number, west: number, east:
 );
 out center;
 `.trim();
+}
+
+function splitBoundingBox(south: number, north: number, west: number, east: number): Array<[number, number, number, number]> {
+  const latSteps = Math.max(1, Math.ceil((north - south) / STATE_TILE_DEGREES));
+  const lonSteps = Math.max(1, Math.ceil((east - west) / STATE_TILE_DEGREES));
+  const tiles: Array<[number, number, number, number]> = [];
+  for (let latIndex = 0; latIndex < latSteps; latIndex++) {
+    const tileSouth = south + ((north - south) * latIndex) / latSteps;
+    const tileNorth = latIndex === latSteps - 1 ? north : south + ((north - south) * (latIndex + 1)) / latSteps;
+    for (let lonIndex = 0; lonIndex < lonSteps; lonIndex++) {
+      const tileWest = west + ((east - west) * lonIndex) / lonSteps;
+      const tileEast = lonIndex === lonSteps - 1 ? east : west + ((east - west) * (lonIndex + 1)) / lonSteps;
+      tiles.push([tileSouth, tileNorth, tileWest, tileEast]);
+    }
+  }
+  return tiles;
+}
+
+async function fetchStateTiles(tiles: Array<[number, number, number, number]>): Promise<OverpassFetchResult> {
+  const results: OverpassFetchResult[] = [];
+  const failures: string[] = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= tiles.length) return;
+      const [south, north, west, east] = tiles[index];
+      const query = stateBoundingBoxQuery(south, west, north, east);
+      try {
+        results[index] = await postOverpassQuery(query);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(STATE_TILE_CONCURRENCY, tiles.length) }, () => worker()));
+
+  if (results.length === 0 || results.every((result) => !result)) {
+    const lastFailure = failures[failures.length - 1] ?? "No tile returned a result.";
+    const lastStatusMatch = /last HTTP status (\d+)/.exec(lastFailure);
+    const responseMatch = /response: ([^;]*)/.exec(lastFailure);
+    const allQueries = tiles.map(([south, north, west, east]) => stateBoundingBoxQuery(south, west, north, east)).join("\n\n");
+    throw new OverpassImportError(
+      `All ${tiles.length} smaller state-area queries failed. ${failures.join("; ")}`.slice(0, 2500),
+      allQueries,
+      lastStatusMatch ? Number(lastStatusMatch[1]) : undefined,
+      responseMatch?.[1]
+    );
+  }
+
+  const successfulResults = results.filter((result): result is OverpassFetchResult => Boolean(result));
+  const uniqueRecords = new Map<string, ExternalTheatreRecord>();
+  for (const result of successfulResults) {
+    for (const record of result.records) uniqueRecords.set(record.sourceRecordId, record);
+  }
+  const debugQuery = successfulResults.map((result) => result.debugQuery).join("\n\n");
+  return {
+    records: [...uniqueRecords.values()],
+    rawCount: successfulResults.reduce((total, result) => total + result.rawCount, 0),
+    debugQuery,
+    warnings: failures.length ? [`${failures.length} of ${tiles.length} state tiles failed; results may be partial.`, ...failures].slice(0, 10) : undefined,
+  };
 }
 
 export async function fetchOsmCinemasNearCity(params: {
@@ -223,5 +287,7 @@ export async function fetchOsmCinemasInState(stateName: string): Promise<Overpas
     throw new Error(`Nominatim did not provide a valid bounding box for "${cleanOsmPlaceName(stateName)}, India".`);
   }
   const [south, north, west, east] = box;
-  return postOverpassQuery(stateBoundingBoxQuery(south, north, west, east));
+  // State-wide queries often exceed Overpass' execution limits. Use bounded bbox tiles
+  // from the outset; small concurrent queries are more reliable than one statewide query.
+  return fetchStateTiles(splitBoundingBox(south, north, west, east));
 }

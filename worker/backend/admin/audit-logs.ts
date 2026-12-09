@@ -32,23 +32,37 @@ export async function handleGetAuditLogs(db: D1Database, corsHeaders: Record<str
   return jsonResponse({ ok: true, auditLogs: results }, 200, corsHeaders);
 }
 
+async function countOrZero(db: D1Database, sql: string): Promise<number> {
+  try {
+    const row = await db.prepare(sql).first<{ count: number }>();
+    return Number(row?.count ?? 0);
+  } catch (err) {
+    console.error("Admin overview count query failed:", {
+      sql,
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    });
+    return 0;
+  }
+}
+
 export async function handleGetAdminOverview(db: D1Database, corsHeaders: Record<string, string>) {
-  const [verified, pending, screens, layouts, imports] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS count FROM theatres WHERE verification_status = 'VERIFIED'").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM theatre_staging WHERE review_status = 'PENDING'").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM screens WHERE is_active = 1").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM seat_layout_versions").first<{ count: number }>(),
-    db.prepare("SELECT COUNT(*) AS count FROM import_runs").first<{ count: number }>(),
+  const [verifiedTheatres, pendingStaging, totalScreens, totalLayouts, totalImportRuns] = await Promise.all([
+    countOrZero(db, "SELECT COUNT(*) AS count FROM theatres WHERE verification_status = 'VERIFIED'"),
+    countOrZero(db, "SELECT COUNT(*) AS count FROM theatre_staging WHERE review_status = 'PENDING'"),
+    countOrZero(db, "SELECT COUNT(*) AS count FROM screens WHERE is_active = 1"),
+    countOrZero(db, "SELECT COUNT(*) AS count FROM seat_layout_versions"),
+    countOrZero(db, "SELECT COUNT(*) AS count FROM import_runs"),
   ]);
   return jsonResponse(
     {
       ok: true,
       overview: {
-        verifiedTheatres: verified?.count ?? 0,
-        pendingStaging: pending?.count ?? 0,
-        totalScreens: screens?.count ?? 0,
-        totalLayouts: layouts?.count ?? 0,
-        totalImportRuns: imports?.count ?? 0,
+        verifiedTheatres,
+        pendingStaging,
+        totalScreens,
+        totalLayouts,
+        totalImportRuns,
       },
     },
     200,

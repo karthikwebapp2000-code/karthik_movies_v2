@@ -4,6 +4,7 @@ import { AuthPanel } from "./auth/AuthPanel";
 import { usePathname } from "./lib/router";
 import {
   AdminRoutePage,
+  ContributePage,
   LegalPage,
   LocationSelectPage,
   MoviesDiscoveryPage,
@@ -70,6 +71,7 @@ export default function App() {
     if (pathname === "/bookings") return <ProfileAndAccountPage section="bookings" />;
     if (pathname === "/favourites") return <ProfileAndAccountPage section="favourites" />;
     if (pathname === "/admin") return <AdminRoutePage />;
+    if (pathname === "/contribute") return <ContributePage />;
     if (pathname === "/privacy") return <LegalPage type="privacy" />;
     if (pathname === "/terms") return <LegalPage type="terms" />;
     if (pathname === "/contact") return <LegalPage type="contact" />;

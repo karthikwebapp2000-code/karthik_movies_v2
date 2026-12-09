@@ -1,3 +1,5 @@
+import { scoreSeats } from "../../../shared/seat-scorer";
+
 export interface SeatItem {
   id: string;
   row_label: string;
@@ -37,6 +39,7 @@ export function SeatGrid2D({
   for (const s of seats) {
     byCoord.set(`${s.grid_row}:${s.grid_col}`, s);
   }
+  const scores = scoreSeats(seats, rowsCount, colsCount);
 
   return (
     <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
@@ -63,6 +66,8 @@ export function SeatGrid2D({
                     return <div key={c} className="h-7 w-7 sm:h-8 sm:w-8" aria-hidden="true" />;
                   }
                   const isSelected = selectedCodes.includes(seat.seat_code);
+                  const seatScore = scores.get(seat.seat_code);
+                  const isBest = Boolean(seatScore?.isBestSeat);
                   const isDisabled =
                     seat.state === "BOOKED" ||
                     seat.state === "TEMPORARILY_LOCKED" ||
@@ -74,12 +79,15 @@ export function SeatGrid2D({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onToggleSeat(seat)}
-                      aria-label={`Seat ${seat.seat_code} (${seat.category})`}
+                      title={`Seat ${seat.seat_code} · Score ${seatScore?.score ?? 0}/100${isBest ? " · ★ Best Seat" : ""}`}
+                      aria-label={`Seat ${seat.seat_code} (${seat.category}), Score ${seatScore?.score ?? 0} out of 100${isBest ? ", Best Seat" : ""}`}
                       className={`h-7 w-7 rounded border text-[10px] font-medium transition sm:h-8 sm:w-8 ${
                         isDisabled
                           ? "cursor-not-allowed border-zinc-800 bg-zinc-900 text-zinc-600"
                           : isSelected
                           ? "scale-105 border-amber-300 bg-amber-400 font-bold text-black shadow-md shadow-amber-500/30"
+                          : isBest
+                          ? `${CATEGORY_STYLE[seat.category]} ring-2 ring-yellow-400/80`
                           : CATEGORY_STYLE[seat.category]
                       }`}
                     >
@@ -94,6 +102,10 @@ export function SeatGrid2D({
       </div>
 
       <div className="flex flex-wrap gap-3 text-xs text-zinc-400">
+        <span className="flex items-center gap-1.5 text-yellow-300">
+          <span className="inline-block h-3 w-3 rounded border border-yellow-400 bg-zinc-800 ring-2 ring-yellow-400/80" />
+          Best Seat (Top 15%)
+        </span>
         {(["REGULAR", "PREMIUM", "RECLINER", "VIP", "COUPLE", "WHEELCHAIR"] as const).map((cat) => (
           <span key={cat} className="flex items-center gap-1.5">
             <span className={`inline-block h-3 w-3 rounded border ${CATEGORY_STYLE[cat]}`} />

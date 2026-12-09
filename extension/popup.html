@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KARTHIK.MOVIES Seat Capture</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="container">
+    <h1>KARTHIK.MOVIES Capture</h1>
+    <label>API Base URL
+      <input id="apiUrl" type="text" value="https://movie.sendhurpandian.in" />
+    </label>
+    <div class="actions">
+      <button type="button" class="btn-secondary" data-api="https://movie.sendhurpandian.in">Prod</button>
+      <button type="button" class="btn-secondary" data-api="http://localhost:8787">:8787</button>
+      <button type="button" class="btn-secondary" data-api="http://localhost:3000">:3000</button>
+    </div>
+    <label>State
+      <input id="state" type="text" value="IN-TN" />
+    </label>
+    <label>City
+      <input id="city" type="text" value="Madurai" />
+    </label>
+    <label>Area
+      <input id="area" type="text" placeholder="e.g. Villapuram" />
+    </label>
+    <label>Theatre Name
+      <input id="theatreName" type="text" placeholder="e.g. Vetri Cinemas" />
+    </label>
+    <label>Screen Name
+      <input id="screenName" type="text" value="Screen 1" />
+    </label>
+    <label>Sound Spec
+      <select id="soundSpec">
+        <option value="Dolby Atmos">Dolby Atmos</option>
+        <option value="Dolby 7.1">Dolby 7.1</option>
+        <option value="DTS:X">DTS:X</option>
+      </select>
+    </label>
+    <label>Projection
+      <select id="projection">
+        <option value="4K RGB Laser">4K RGB Laser</option>
+        <option value="IMAX">IMAX</option>
+        <option value="2K">2K</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button id="scanBtn" type="button" class="btn-secondary">1. Detect Seats on Page</button>
+      <button id="saveBtn" type="button" class="btn-primary" disabled>2. Save Screen to Website</button>
+    </div>
+    <p id="status" class="status">Open a theatre seat map and click Detect Seats.</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

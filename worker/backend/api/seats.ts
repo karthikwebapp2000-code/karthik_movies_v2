@@ -7,7 +7,11 @@ export async function handleScreenLayoutRequest(
 ) {
   const screen = await db
     .prepare(
-      "SELECT id, name, screen_type, orientation, active_layout_version_id FROM screens WHERE id = ? AND is_active = 1"
+      `SELECT s.id, s.name, s.screen_type, s.orientation, s.screen_position, s.numbering_direction,
+              s.active_layout_version_id, COALESCE(sl.layout_json, s.layout_json) AS layout_json
+       FROM screens s
+       LEFT JOIN seat_layouts sl ON sl.screen_id = s.id
+       WHERE s.id = ? AND s.is_active = 1`
     )
     .bind(screenId)
     .first<{
@@ -15,7 +19,10 @@ export async function handleScreenLayoutRequest(
       name: string;
       screen_type: string;
       orientation: string;
+      screen_position?: string | null;
+      numbering_direction?: string | null;
       active_layout_version_id: string | null;
+      layout_json?: string | null;
     }>();
 
   if (!screen || !screen.active_layout_version_id) {
@@ -36,5 +43,18 @@ export async function handleScreenLayoutRequest(
     .bind(screen.active_layout_version_id)
     .all();
 
-  return jsonResponse({ ok: true, screen, layoutVersion: version, seats: seats.results }, 200, corsHeaders);
+  let multiTierLayout: unknown = null;
+  if (screen.layout_json) {
+    try {
+      multiTierLayout = JSON.parse(screen.layout_json);
+    } catch {
+      multiTierLayout = null;
+    }
+  }
+
+  return jsonResponse(
+    { ok: true, screen, layoutVersion: version, seats: seats.results, multiTierLayout },
+    200,
+    corsHeaders
+  );
 }

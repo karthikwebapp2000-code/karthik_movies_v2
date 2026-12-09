@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "KARTHIK.MOVIES — 1-Click Seat Layout Capture",
+  "version": "1.0.0",
+  "description": "Capture cinema seat maps in 1 click from any booking tab into KARTHIK.MOVIES.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "http://localhost:*/*",
+    "https://*.workers.dev/*",
+    "https://movie.sendhurpandian.in/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

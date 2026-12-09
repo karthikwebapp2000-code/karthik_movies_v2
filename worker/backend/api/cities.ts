@@ -2,7 +2,9 @@ import { jsonResponse } from "../../lib/http.ts";
 
 export async function handleStatesRequest(db: D1Database, corsHeaders: Record<string, string>) {
   const { results } = await db
-    .prepare("SELECT id, name, slug, type FROM states WHERE is_active = 1 ORDER BY name ASC")
+    .prepare(
+      "SELECT id, name, slug, type, ('IN-' || id) AS iso_code FROM states WHERE is_active = 1 ORDER BY name ASC"
+    )
     .all();
   return jsonResponse({ ok: true, states: results }, 200, corsHeaders);
 }

@@ -33,7 +33,7 @@
     {
       "binding": "DB",
       "database_name": "karthik-movies-v2",
-      "database_id": "e26e9d3b-0d41-4da8-a940-45463ba8ecf2",
+      "database_id": "501a85f4-8894-4e9d-a0d6-182f744837f5",
       "migrations_dir": "migrations"
     }
   ]

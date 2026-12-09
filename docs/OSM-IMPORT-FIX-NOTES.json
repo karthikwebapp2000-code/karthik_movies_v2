@@ -1,0 +1,1 @@
+{"error":"This change is included in the repository commit 485fa2501cba24a88a3d2961fe64e7824e809699. OSM Overpass requests now use sequential mirror fallback, text-first response validation, User-Agent and form headers, XML remark extraction, boundary-based city searches, and node/way cinema queries. Please redeploy the Worker to apply it."}

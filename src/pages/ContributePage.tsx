@@ -1,3 +1,5 @@
+import { PageShell } from "./Pages";
+
 export function ContributePage() {
   return (
     <PageShell
